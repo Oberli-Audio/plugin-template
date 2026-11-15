@@ -3,7 +3,8 @@
 # goes too (ship-bob locations.md); asks for the password only when that folder is not writable:
 #   tools/install_plugin.sh            build with the release preset, verify the signature, install
 #   tools/install_plugin.sh --no-build install what build/ holds
-# Then rescan in the host (Ableton Live: Preferences, Plug-Ins, Rescan). The release preset builds
+# Then quit and reopen the host: a host keeps a plugin it has loaded until it quits, and a rescan
+# does not reload it (Ableton Live included). The release preset builds
 # the universal binary, so Live 10.1 under Rosetta (x86_64) loads the same bundle.
 set -eu
 cd "$(dirname "$0")/.."
@@ -30,4 +31,4 @@ if [ -e "$HOME/Library/Audio/Plug-Ins/VST3/$name" ]; then
     rm -rf "$HOME/Library/Audio/Plug-Ins/VST3/$name"
     echo "removed the per-user copy: ~/Library/Audio/Plug-Ins/VST3/$name"
 fi
-echo "now rescan in the host (Ableton Live: Preferences, Plug-Ins, Rescan)"
+echo "now quit and reopen the host (Ableton Live keeps a loaded plugin until it quits; a rescan does not reload it)"

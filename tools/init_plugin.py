@@ -38,8 +38,11 @@ def is_text(p):
 
 
 def tree_files(root):
+    # the product's own files: not git's, not caches, not build trees (build*/: CMake's output and the
+    # sources it fetched, JUCE's among them, carry {{...}} text of their own)
     for p in sorted(root.rglob("*")):
-        if p.is_file() and ".git" not in p.relative_to(root).parts and "__pycache__" not in p.parts:
+        rel = p.relative_to(root).parts
+        if p.is_file() and ".git" not in rel and "__pycache__" not in p.parts and not rel[0].startswith("build"):
             yield p
 
 

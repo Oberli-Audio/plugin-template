@@ -123,10 +123,10 @@ HeaderMenu::HeaderMenu()
         return row;
     };
 
-    addRow (juce::String::fromUTF8 ("Load preset\xe2\x80\xa6"), icons::Id::load, [this] { if (onLoadPreset) onLoadPreset(); })
-        ->setTooltip ("Import a .oberlipreset file, yours or a friend's.");
-    addRow (juce::String::fromUTF8 ("Save preset\xe2\x80\xa6"), icons::Id::save, [this] { if (onSavePreset) onSavePreset(); })
-        ->setTooltip ("Save the sound as a preset of your own.");
+    addRow (juce::String::fromUTF8 ("Load preset from file\xe2\x80\xa6"), icons::Id::load, [this] { if (onLoadPreset) onLoadPreset(); })
+        ->setTooltip ("Adds a .oberlipreset file, yours or a friend's, to Yours.");
+    addRow (juce::String::fromUTF8 ("Share preset\xe2\x80\xa6"), icons::Id::save, [this] { if (onSharePreset) onSharePreset(); })
+        ->setTooltip ("Saves the current sound as a .oberlipreset file to send to someone.");
 
     scaleRow = addRow ("GUI scale", {}, nullptr);
     scaleRow->opensSubmenu = true;

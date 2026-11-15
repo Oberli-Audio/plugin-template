@@ -62,7 +62,7 @@ StripEditor::StripEditor (juce::AudioProcessor& processorToUse, PresetHost& pres
 
     menu.onDismiss = [this] { header.setMenuOpen (false); };
     menu.onLoadPreset = [this] { importPresetFile(); };
-    menu.onSavePreset = [this] { showSavePresetCard(); };
+    menu.onSharePreset = [this] { exportPresetFile(); };
     menu.onReportProblem = [this] { reportProblem(); };
     menu.onAbout = [this] { showAbout(); };
     menu.onScaleChosen = [this] (float scale)
@@ -72,7 +72,7 @@ StripEditor::StripEditor (juce::AudioProcessor& processorToUse, PresetHost& pres
     };
 
     drawer.onDismiss = [this] { header.setDrawerOpen (false); };
-    drawer.onExport = [this] { exportPresetFile(); };
+    drawer.onSave = [this] { showSavePresetCard(); };
 
     saveCard.onSave = [this] (const juce::String& name)
     {
@@ -269,7 +269,7 @@ void StripEditor::exportPresetFile()
     const auto start = juce::File::getSpecialLocation (juce::File::userDesktopDirectory)
                            .getChildFile (folders::slugFor (name) + kExtension);
 
-    fileChooser = std::make_unique<juce::FileChooser> ("Export the current sound", start, juce::String ("*") + kExtension);
+    fileChooser = std::make_unique<juce::FileChooser> ("Share the current sound", start, juce::String ("*") + kExtension);
     fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
                               [safe = juce::Component::SafePointer<StripEditor> (this)] (const juce::FileChooser& chooser)

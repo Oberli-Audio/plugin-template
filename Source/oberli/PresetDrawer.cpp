@@ -65,6 +65,9 @@ public:
         }
     }
 
+    std::function<void()> onDoubleClick;
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (onDoubleClick) onDoubleClick(); }
+
     void setCurrent (bool isCurrent)        { if (current != isCurrent) { current = isCurrent; repaint(); } }
     void setKeyHighlight (bool highlight)   { if (keyHighlight != highlight) { keyHighlight = highlight; repaint(); } }
 
@@ -111,8 +114,9 @@ private:
 //==============================================================================
 PresetDrawer::PresetDrawer (PresetHost& host)
     : presets (host),
-      exportButton (std::make_unique<CategoryButton> (juce::String::fromUTF8 ("Export\xe2\x80\xa6"))),
-      folderButton (std::make_unique<CategoryButton> ("Show folder"))
+      saveButton (std::make_unique<CategoryButton> (juce::String::fromUTF8 ("Save current sound\xe2\x80\xa6"))),
+      folderButton (std::make_unique<CategoryButton> ("Show folder")),
+      closeButton (std::make_unique<IconButton> (icons::Id::close, "Close presets"))
 {
     setTitle ("Presets");
     setWantsKeyboardFocus (true);
@@ -155,9 +159,13 @@ PresetDrawer::PresetDrawer (PresetHost& host)
     list.setScrollBarThickness (8);
     addAndMakeVisible (list);
 
-    exportButton->setTitle (exportButton->getButtonText());
-    exportButton->setTooltip ("Save the current sound as a .oberlipreset file, to give to a friend.");
-    exportButton->onClick = [this] { if (onExport) onExport(); };
+    saveButton->setTitle (saveButton->getButtonText());
+    saveButton->setTooltip ("Save the sound as a preset of your own, under Yours.");
+    saveButton->onClick = [this] { if (onSave) onSave(); };
+    closeButton->setTooltip ("Close the presets (Esc).");
+    closeButton->setIconColour (front().inkMuted);
+    closeButton->onClick = [this] { close(); if (onDismiss) onDismiss(); };
+    addAndMakeVisible (*closeButton);
     folderButton->setTitle (folderButton->getButtonText());
     folderButton->setTooltip ("Opens the folder where your presets live.");
     folderButton->onClick = []
@@ -166,7 +174,7 @@ PresetDrawer::PresetDrawer (PresetHost& host)
         root.createDirectory();
         root.revealToUser();
     };
-    addAndMakeVisible (*exportButton);
+    addAndMakeVisible (*saveButton);
     addAndMakeVisible (*folderButton);
 
     setVisible (false);
@@ -249,6 +257,7 @@ void PresetDrawer::rebuildRows()
         auto* row = rows.add (new Row (entry.name, entry.user));
         row->setTooltip (entry.user ? juce::String ("Your preset") : presets.factoryPresets()[(size_t) entry.index].description);
         row->onClick = [this, entry] { load (entry); };
+        row->onDoubleClick = [this] { close(); if (onDismiss) onDismiss(); };   // the first click loaded it
 
         if (row->deleteButton != nullptr)
         {
@@ -410,10 +419,13 @@ void PresetDrawer::resized()
 
     folderButton->setBounds (navInner.removeFromBottom (28));
     navInner.removeFromBottom (2);
-    exportButton->setBounds (navInner.removeFromBottom (28));
+    saveButton->setBounds (navInner.removeFromBottom (28));
 
     auto right = panel.withTrimmedLeft (kNavWidth + 1).withTrimmedRight (1).reduced (12);
-    search.setBounds (right.removeFromTop (28));
+    auto top = right.removeFromTop (28);
+    closeButton->setBounds (top.removeFromRight (28));
+    top.removeFromRight (4);
+    search.setBounds (top);
     right.removeFromTop (8);
     listArea = right;
     list.setBounds (right);

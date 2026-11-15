@@ -1,6 +1,6 @@
 # Third-party notices - {{Product}}
 
-Generated 2026-11-12 by ship-bob notices.py from notices.toml. Do not edit by hand; edit the manifest.
+Generated 2026-11-16 by ship-bob notices.py from notices.toml. Do not edit by hand; edit the manifest.
 
 This product bundles or is built with the components below. Each keeps its own licence; the full texts follow. The product's own terms are in `LICENSE`.
 
@@ -48,7 +48,8 @@ Bundled file(s): Rubik-Regular.ttf, Rubik-Medium.ttf, Rubik-SemiBold.ttf, Rubik-
 The editor's typeface (the Oberli Audio design system). The five static instances Google Fonts serves (Regular, Medium, SemiBold, Bold, ExtraBold), bundled unmodified in the plugin binary through BinaryData: no subsetting, no renaming.
 
 ```
-Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
+Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
@@ -148,7 +149,8 @@ Bundled file(s): Nunito-Regular.ttf, Nunito-SemiBold.ttf.
 The editor's face for running text (the About text, tooltips, preset descriptions, messages). The two static instances Google Fonts serves (Regular, SemiBold), bundled unmodified in the plugin binary through BinaryData: no subsetting, no renaming.
 
 ```
-Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
+Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

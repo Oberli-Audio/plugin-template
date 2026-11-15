@@ -30,7 +30,7 @@ public:
     HeaderMenu();
     ~HeaderMenu() override;
 
-    std::function<void()> onLoadPreset, onSavePreset, onReportProblem, onAbout, onDismiss;
+    std::function<void()> onLoadPreset, onSharePreset, onReportProblem, onAbout, onDismiss;
     std::function<void (float scale)> onScaleChosen;
 
     /** Opens with the card's top-right corner at `topRight` (parent

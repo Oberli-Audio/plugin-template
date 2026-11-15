@@ -8,7 +8,7 @@ namespace oberli::ui
 {
 
 /**
-    "Save preset…" from the menu: a small floating card under the header
+    "Save current sound…" from the preset drawer: a small floating card under the header
     (the old row's inline name field, moved): a name field, Cancel and Save.
     Enter saves, Esc cancels; an empty name saves nothing. The new preset
     lands in Yours and becomes the current one.

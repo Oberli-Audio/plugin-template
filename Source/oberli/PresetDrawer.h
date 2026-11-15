@@ -13,14 +13,16 @@ namespace oberli::ui
     under the header when you click the preset's name. 380 px of
     `surface-raised` with a `line-control` right edge and `shadow-pop`.
     Left, the categories as ghost buttons - the plugin's own, in presets.csv's
-    order, then Yours, the open one on `hover` - and below them Export… and
-    Show folder. Right, a
-    search field and the presets as 28 px rows, A to Z; the current one on
+    order, then Yours, the open one on `hover` - and below them Save current
+    sound… (the save card: saving sits with the presets it adds to; sharing a
+    file is the menu's) and Show folder. Right, a search field with the close
+    button beside it and the presets as 28 px rows, A to Z; the current one on
     `surface-panel` with a 6 px `accent` dot.
 
     One click loads a preset and leaves the drawer open, so you can audition
-    one after another. Your own presets carry a delete button. Esc, a click
-    on the controls or on the preset name again closes it. Keyboard: the
+    one after another; a double-click loads it and closes the drawer. Your own
+    presets carry a delete button. The close button, Esc, a click on the
+    controls or on the preset name again closes it. Keyboard: the
     arrows move through the list, Enter loads, typing goes to the search.
     The User folder is read again every time the drawer opens (D.6.5).
     It talks to the plugin only through PresetHost.
@@ -34,7 +36,7 @@ public:
     ~PresetDrawer() override;
 
     std::function<void()> onDismiss;
-    std::function<void()> onExport;
+    std::function<void()> onSave;   // Save current sound…: the editor opens the save card
 
     /** Opens with the panel at `panelInParent`. */
     void open (juce::Rectangle<int> panelInParent);
@@ -89,7 +91,8 @@ private:
     int keyRow = -1;
 
     // Quiet actions at the foot of the categories, drawn as they are.
-    std::unique_ptr<CategoryButton> exportButton, folderButton;
+    std::unique_ptr<CategoryButton> saveButton, folderButton;
+    std::unique_ptr<IconButton> closeButton;
 
     juce::Rectangle<int> panel, nav, listArea;
     juce::String emptyText;

@@ -40,7 +40,7 @@ const char* const kUsage =
     "  --scale=<x>               pixel density: 1, 1.5, 2 (default 1)\n"
     "  --state=<s>               panel (default), menu, scale-menu, drawer, save, about, licences\n"
     "  --param=<id>=<0..1>       a normalised parameter value, repeatable\n"
-    "  --preset=<n>              load factory preset n (0 = Init) first\n"
+    "  --preset=<n>              load factory preset n (0 = the defaults' preset) first\n"
     "  --drag=<id>               show that knob's drag readout\n"
     "  --seconds=<s>             audio rendered and frames stepped before the snapshot (default 1.5)\n";
 } // namespace
