@@ -31,6 +31,10 @@ Profiles - pick by tier and occasion (playbook D.3.6):
         --rtsan-cmd "python3 tools/tests/run.py --tool build-rtsan/MyHarness"
     python3 validate_plugin.py --plugin ... --profile quick --no-build
     python3 validate_plugin.py --plugin ... --only pluginval --seed 0x1234     # reproduce
+    python3 validate_plugin.py checklist --tier P [--summary build-validation/<run>/summary.json]
+        # writes docs/release-gate-<VERSION>.md: every check of the release gate, attended ones
+        # included, as its own box with an evidence line; shipcheck.py gate refuses a release
+        # while one is open
 
 pluginval is looked for in $PLUGINVAL, in ~/.config/oberli/tools.toml (pluginval.app,
 toolchain.py), on PATH, in /Applications/pluginval.app, then in build-validators/;
@@ -53,6 +57,7 @@ step); 77 every requested step was skipped (missing plugin bundle or tool) -
 CTest reports that as skipped. A mix of passes and skips is 0 without --strict.
 """
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -305,6 +310,196 @@ def step_validator(a, logs):
     return code == 0 and not wrong, detail + note
 
 
+# ---------------------------------------------------------------- the release gate as a checklist
+
+HOSTS = ("Ableton Live 10.1 under Rosetta (Mac, x86_64 slice)", "Ableton Live on Windows")
+UNATTENDED = ("validate_plugin.py", "pluginval", "Steinberg validator")
+
+
+def find_gate(path=None):
+    """joint-plugin-workflow.md: the given path, the skill's references, then ~/bob-skills/shared."""
+    here = Path(__file__).resolve().parent
+    for p in ([Path(path)] if path else []) + [here.parent.parent / "references" / "joint-plugin-workflow.md",
+                                               Path.home() / "bob-skills" / "shared" / "joint-plugin-workflow.md"]:
+        if p.is_file():
+            return p
+    return None
+
+
+def _split_checks(text):
+    """Cut at semicolons, but not inside brackets: "(a host keeps ...; a rescan does not ...)" is one check."""
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        depth += ch == "("
+        depth -= ch == ")" and depth > 0
+        if ch == ";" and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return [p.strip() for p in parts + [cur] if p.strip()]
+
+
+def gate_items(text, tier):
+    """The release gate section as [(group, item)], one entry per separate check.
+
+    The gate stays the only list (joint-plugin-workflow.md, "Release gate"): this only cuts its
+    text into boxes. A bullet is one box; the two-host bullet becomes its head plus every check
+    of the 15-minute list once per host; the "additionally" paragraphs of Tier F are cut at
+    their semicolons."""
+    lines = text.splitlines()
+    try:
+        a = next(i for i, l in enumerate(lines) if l.startswith("## Release gate"))
+    except StopIteration:
+        raise ValueError("no '## Release gate' section in the gate file")
+    b = next((i for i in range(a + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    blocks, cur = [], None                       # [(heading, inline text, [bullets])]
+    for l in lines[a + 1:b]:
+        if l.startswith("**After the release**"):
+            break
+        if l.startswith("**"):
+            head, _, rest = l[2:].partition("**")
+            cur = (head.rstrip(":").strip(), rest.strip(), [])
+            blocks.append(cur)
+        elif cur is not None and l.startswith("- "):
+            cur[2].append(l[2:].strip())
+        elif cur is not None and l.startswith("  ") and cur[2]:
+            cur[2][-1] += " " + l.strip()
+    items = []
+    for head, inline, bullets in blocks:
+        f_only = "F additionally" in head or "Tier F" in head
+        if f_only and tier != "F":
+            continue
+        group = re.sub(r"\s*\(.*\)$", "", head)
+        if inline and not bullets:
+            inline = re.sub(r"^\(.*?\)\s*:?\s*", "", inline)
+            for part in _split_checks(inline.rstrip(".")):
+                items.append((group, part))
+        for bl in bullets:
+            marker = "**The 15-minute list per host:**"
+            if marker in bl:
+                first, _, rest = bl.partition(marker)
+                items.append((group, first.strip().rstrip(".") + ": both hosts available, the plugin installed from the release build"))
+                checks = _split_checks(rest.strip())
+                tail = None
+                last, dot, after = checks[-1].partition(". ")
+                if dot and after:                    # "... at 64 and 512. Save the set on the Mac, open it on Windows."
+                    checks[-1], tail = last, after.rstrip(".")
+                checks[-1] = checks[-1].rstrip(".")
+                for host in HOSTS:
+                    for c in checks:
+                        items.append(("Two hosts: " + host, c))
+                if tail:
+                    items.append((group, tail))
+            else:
+                items.append((group, bl))
+    if not items:
+        raise ValueError("the release gate section has no checks")
+    return items
+
+
+def checklist_text(text, tier, version, summary=None):
+    """docs/release-gate-<version>.md: every check of the gate as its own box with an evidence
+    line. The box a passed validate_plugin.py summary proves is ticked with that summary as its
+    evidence; every other box is ticked by whoever did the check, with what they saw."""
+    items = gate_items(text, tier)
+    proved = None
+    if summary:
+        data = json.loads(Path(summary).read_text())
+        if data.get("result") == "PASS" and data.get("profile") in ("full", "soak"):
+            proved = str(summary)
+    out = ["# Release gate %s (Tier %s)" % (version, tier), "",
+           "Generated by `validate_plugin.py checklist` from the release gate of `joint-plugin-workflow.md`,",
+           "which stays the only list. Tick a box only with its evidence filled in: a command and its",
+           "number, a log file, or who did it and when. `shipcheck.py gate .` refuses a release while a",
+           "box is open or an evidence line is empty.", "",
+           "gate-sha256: " + hashlib.sha256("\n".join("%s|%s" % i for i in items).encode()).hexdigest()[:16],
+           "boxes: %d" % len(items), ""]
+    group = None
+    for g, item in items:
+        if g != group:
+            out += ["", "## " + g, ""]
+            group = g
+        auto = proved and any(u in item for u in UNATTENDED)
+        out.append("- [%s] %s" % ("x" if auto else " ", item))
+        out.append("  evidence: %s" % ("validate_plugin.py summary %s" % proved if auto else ""))
+    return "\n".join(out) + "\n"
+
+
+def checklist_main(argv):
+    ap = argparse.ArgumentParser(prog="validate_plugin.py checklist",
+                                 description="Write the release gate as a checklist with one box per check.")
+    ap.add_argument("--tier", choices=("P", "F"), required=True)
+    ap.add_argument("--version", help="default: the VERSION file in the current folder")
+    ap.add_argument("--gate", help="joint-plugin-workflow.md (default: the skill's copy, then ~/bob-skills/shared)")
+    ap.add_argument("--summary", help="summary.json of a validate_plugin.py run; a passed one ticks the validator boxes")
+    ap.add_argument("--out", help="default: docs/release-gate-<version>.md")
+    ap.add_argument("--force", action="store_true", help="overwrite an existing checklist (its ticks are lost)")
+    a = ap.parse_args(argv)
+    version = a.version or (Path("VERSION").read_text().strip() if Path("VERSION").is_file() else None)
+    gate = find_gate(a.gate)
+    if not version or gate is None:
+        print("checklist: " + ("no --version and no VERSION file here" if not version else
+                               "joint-plugin-workflow.md not found: pass --gate"), file=sys.stderr)
+        return 2
+    out = Path(a.out or "docs/release-gate-%s.md" % version)
+    if out.exists() and not a.force:
+        print("checklist: %s exists; its ticks would be lost (--force to overwrite)" % out, file=sys.stderr)
+        return 2
+    try:
+        text = checklist_text(gate.read_text(encoding="utf-8"), a.tier, version, a.summary)
+    except (ValueError, OSError) as e:
+        print("checklist: %s" % e, file=sys.stderr)
+        return 2
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    print("%s: %d boxes from %s" % (out, text.count("\n- ["), gate))
+    return 0
+
+
+def checklist_selftest():
+    sample = ("## Other\n- not this\n## Release gate (P and F releases)\n\nIntro.\n\n"
+              "**Sound side, Tier P** (`validate_plugin.py` runs the unattended part):\n"
+              "- Real-time check clean.\n- pluginval L10 on the signed binary\n  (`validate_plugin.py full`).\n"
+              "- Two-host check on the slices. **The 15-minute list per host:**\n  load on a new track (it keeps it; a rescan does not); resize;\n"
+              "  the CPU meter plausible at 64 and 512. Save the set on the Mac, open it on Windows.\n\n"
+              "**Sound side, Tier F additionally:** RTSan and the trap both clean; goldens with sidecars.\n\n"
+              "**Interface side (in the tier's hosts):**\n- Editor opens fast.\n\n"
+              "**F additionally, interface:** fresh-eyes subagent test, VoiceOver pass.\n\n"
+              "**After the release** nothing here.\n- not this either\n\n## Routing\n- nor this\n")
+    p = gate_items(sample, "P")
+    texts = [i for _, i in p]
+    assert len(p) == 2 + 1 + 2 * 3 + 1 + 1, p
+    assert "pluginval L10 on the signed binary (`validate_plugin.py full`)." in texts
+    assert texts.count("load on a new track (it keeps it; a rescan does not)") == 2
+    assert texts.count("resize") == 2 and texts.count("the CPU meter plausible at 64 and 512") == 2
+    assert "Save the set on the Mac, open it on Windows" in texts
+    assert not any("not this" in t or "nor this" in t or "RTSan" in t or "fresh-eyes" in t for t in texts)
+    f = gate_items(sample, "F")
+    assert len(f) == len(p) + 2 + 1 and ("Sound side, Tier F additionally", "goldens with sidecars") in f
+    md = checklist_text(sample, "P", "1.2.3")
+    assert md.count("- [ ]") == len(p) and "- [x]" not in md and "Release gate 1.2.3 (Tier P)" in md
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        ok = Path(d) / "summary.json"
+        ok.write_text('{"result": "PASS", "profile": "full"}')
+        md = checklist_text(sample, "P", "1.2.3", ok)
+        assert md.count("- [x]") == 1 and "evidence: validate_plugin.py summary" in md
+        for bad in ('{"result": "FAIL", "profile": "full"}', '{"result": "PASS", "profile": "quick"}'):
+            ok.write_text(bad)                     # a failed or a quick run proves nothing
+            assert "- [x]" not in checklist_text(sample, "P", "1.2.3", ok)
+    try:
+        gate_items("## Nothing\n", "P")
+        raise AssertionError("a file without the gate must be refused")
+    except ValueError:
+        pass
+    real = find_gate()
+    n = len(gate_items(real.read_text(encoding="utf-8"), "P")) if real else 0
+    assert real is None or n >= 30, n
+    return "release-gate checklist (%s)" % ("%d boxes at Tier P from the real gate" % n if real else "sample only")
+
+
+
 def selftest():
     otool = ("Load command 20\n          cmd LC_RPATH\n      cmdsize 32\n         path @executable_path (offset 12)\n"
              "Load command 21\n          cmd LC_RPATH\n      cmdsize 80\n"
@@ -321,7 +516,7 @@ def selftest():
         plain.write_bytes(b"\xcf\xfa\xed\xfe _main _juce_init")
         asan.write_bytes(b"\xcf\xfa\xed\xfe _main ___asan_init ___asan_report_load8")
         assert not instrumented(plain, "asan") and instrumented(asan, "asan") and not instrumented(asan, "tsan")
-    print("validate_plugin selftest OK: rpath parsing, wrong MIDI mapping lines, sanitizer symbols")
+    print("validate_plugin selftest OK: rpath parsing, wrong MIDI mapping lines, sanitizer symbols, " + checklist_selftest())
     return 0
 
 
@@ -438,6 +633,8 @@ def main():
     argv = sys.argv[1:]
     if argv[:1] == ["selftest"]:
         sys.exit(selftest())
+    if argv[:1] == ["checklist"]:
+        sys.exit(checklist_main(argv[1:]))
     if argv and argv[0] in PROFILES:          # `validate_plugin.py full --plugin ...` reads as --profile full
         argv = ["--profile", argv[0]] + argv[1:]
     a = ap.parse_args(argv)

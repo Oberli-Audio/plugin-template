@@ -7,7 +7,8 @@
     release.py selftest
 
 Six steps, in order, each tagged with where it runs:
-    prepare   $          notices generated, Known issues written, shipcheck docs, one commit (--yes commits)
+    prepare   $          notices generated, Known issues written, shipcheck docs, shipcheck gate when the
+                         version has a release-gate checklist, one commit (--yes commits)
     tag       $          the tree is clean; git tag v<VERSION>, push
     ci        [workflow] build, provenance check, sign, zip, symbols, checksums, draft (templates/release.yml)
     smoke     [by hand]  download the draft's assets, release-assets, Ableton Live 10.1 under Rosetta, arm64 natively
@@ -100,6 +101,12 @@ def prepare(c):
     c.sh([sys.executable, str(HERE / "notices.py"), "generate", str(c.repo)])
     c.sh([sys.executable, str(HERE / "shipcheck.py"), "known-issues", str(c.repo), "--write"])
     c.sh([sys.executable, str(HERE / "shipcheck.py"), "docs", str(c.repo)])
+    gate = Path(c.repo) / "docs" / ("release-gate-%s.md" % c.version)
+    if gate.is_file():
+        c.sh([sys.executable, str(HERE / "shipcheck.py"), "gate", str(c.repo)])
+    else:
+        c.say("  NOTE: no docs/release-gate-%s.md. Fine for a Tier S build; a Tier P or F release starts the gate with "
+              "validate_plugin.py checklist --tier <P|F> and comes back here when shipcheck.py gate is green" % c.version)
     commit = ["git", "commit", "-am", "release %s" % c.version]
     if c.dry or c.yes:
         c.sh(commit, where="local" if c.yes and not c.dry else "hand")
@@ -235,6 +242,21 @@ def selftest():
         expect("prepare runs the generators and shipcheck, commits only with --yes", rc == 0 and "--yes to commit" in buf.getvalue())
         touched = {l.split()[-1] for l in Ctx(repo, False).dirty().splitlines()}
         expect("prepare on a clean fixture changes only the notices' date line", touched <= {"THIRD_PARTY_NOTICES.md"})
+        g("checkout", "--", ".")
+        expect("prepare says when there is no gate checklist", "NOTE: no docs/release-gate-1.2.0.md" in buf.getvalue())
+        # a started release gate must be closed: an open box stops prepare, a closed checklist lets it pass
+        gate = repo / "docs" / "release-gate-1.2.0.md"
+        gate.write_text("# Release gate 1.2.0 (Tier P)\n\nboxes: 1\n\n- [ ] resize\n  evidence: \n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = run(argparse.Namespace(repo=repo, from_step="prepare", to_step="prepare"), dry=False)
+        expect("an open gate box stops prepare", rc == 1 and "STOP at prepare" in buf.getvalue())
+        gate.write_text("# Release gate 1.2.0 (Tier P)\n\nboxes: 1\n\n- [x] resize\n  evidence: Björn, both hosts\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = run(argparse.Namespace(repo=repo, from_step="prepare", to_step="prepare"), dry=False)
+        expect("a closed gate lets prepare pass", rc == 0)
+        gate.unlink()
         g("checkout", "--", ".")
         # a dirty tree stops the tag step
         (repo / "README.md").write_text((repo / "README.md").read_text() + "\n")

@@ -20,6 +20,10 @@ from the Oberli Audio brand sheet. Releases, README, notices, feedback loop: **s
 the release gate (`joint-plugin-workflow.md`, section "Release gate") on. State the tier and
 the current gate at the start of every answer.
 
+After a compaction (the conversation was summarised): before the next step, read
+sound-design-bob's core card (`references/dsp-playbook-core.md`) whole again and `docs/status.md`;
+what was read before the compaction is gone, and the first lines of a skill are all that came back.
+
 The project documents (sound-design-bob D.9): `docs/brief.md` (owner-confirmed; amend beneath
 the YAML, never edit it), `docs/status.md` (one page, rewritten at every checkpoint: gates with
 the command behind every number, listening debt, open exceptions as dated lines, handoff,

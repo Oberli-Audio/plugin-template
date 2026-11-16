@@ -353,5 +353,86 @@ class ValidatePluginSanitizer(unittest.TestCase):
             self.assertEqual((r.returncode, step["status"]), (0, "PASS"), step["detail"])
 
 
+class DriveStage(unittest.TestCase):
+    """The amp-audit measures (playbook E.14), each against an analytic result."""
+    fs = 48000
+
+    def two_tone(self, f1, f2, amp, seconds=1.0, fs=None):
+        fs = fs or self.fs
+        t = np.arange(int(seconds * fs)) / fs
+        return amp * (np.cos(2 * np.pi * f1 * t) + np.cos(2 * np.pi * f2 * t))
+
+    def test_imd_of_a_square_law(self):
+        # y = x + a x^2, x = A (cos w1 + cos w2): the f2 - f1 product has amplitude a A^2
+        a, A = 0.1, 0.25
+        x = self.two_tone(1000.0, 1300.0, A)
+        got = K.imd_twotone_db(x + a * x * x, self.fs, 1000.0, 1300.0)
+        self.assertAlmostEqual(got["d2"], 20 * math.log10(a * A), delta=0.1)
+        self.assertLess(got["d3_low"], -100.0)
+
+    def test_imd_of_a_cubic(self):
+        # y = x + b x^3: 2 f1 - f2 has amplitude 3/4 b A^3, each tone becomes A (1 + 9/4 b A^2)
+        b, A = 0.2, 0.25
+        x = self.two_tone(1000.0, 1300.0, A)
+        got = K.imd_twotone_db(x + b * x ** 3, self.fs, 1000.0, 1300.0)
+        want = 20 * math.log10(0.75 * b * A * A / (1 + 2.25 * b * A * A))
+        self.assertAlmostEqual(got["d3_low"], want, delta=0.1)
+        self.assertAlmostEqual(got["d3_high"], want, delta=0.1)
+        self.assertLess(got["d2"], -100.0)
+
+    def test_rate_excess_finds_a_planted_alias(self):
+        n = self.fs
+        t_lo, t_hi = np.arange(n) / self.fs, np.arange(4 * n) / (4.0 * self.fs)
+        lo = 0.5 * np.sin(2 * np.pi * 1000 * t_lo) + 0.005 * np.sin(2 * np.pi * 7300 * t_lo)
+        hi = 0.5 * np.sin(2 * np.pi * 1000 * t_hi)
+        got = K.rate_excess_db(lo, self.fs, hi, 4 * self.fs)
+        self.assertAlmostEqual(got["loudest_alias_hz"], 7300.0, delta=2.0)
+        self.assertAlmostEqual(got["loudest_alias_db"], -40.0, delta=0.2)
+        self.assertAlmostEqual(got["loudest_alias_dbfs"], 20 * math.log10(0.005), delta=0.3)
+        clean = K.rate_excess_db(0.5 * np.sin(2 * np.pi * 1000 * t_lo), self.fs, hi, 4 * self.fs)
+        self.assertLess(clean["excess_db"], -120.0)
+
+    def test_rate_excess_on_a_real_waveshaper(self):
+        # tanh(10 sin 5 kHz) at 48 kHz: the 7th harmonic (35 kHz) folds to 13 kHz
+        n = self.fs
+        lo = np.tanh(10 * np.sin(2 * np.pi * 5000 * np.arange(n) / self.fs))
+        hi = np.tanh(10 * np.sin(2 * np.pi * 5000 * np.arange(8 * n) / (8.0 * self.fs)))
+        got = K.rate_excess_db(lo, self.fs, hi, 8 * self.fs)
+        self.assertAlmostEqual(got["loudest_alias_hz"], 13000.0, delta=2.0)
+        self.assertGreater(got["loudest_alias_db"], -25.0)
+        with self.assertRaises(ValueError):
+            K.rate_excess_db(lo, 48000, hi, 44100 * 3)
+
+    def test_band_energy_ratio(self):
+        t = np.arange(self.fs) / self.fs
+        x = np.sin(2 * np.pi * 1000 * t) + 0.1 * np.sin(2 * np.pi * 8000 * t)
+        self.assertAlmostEqual(K.band_energy_ratio_db(x, self.fs, 6000.0), 10 * math.log10(0.01 / 1.01), delta=0.05)
+        self.assertAlmostEqual(K.band_energy_ratio_db(x, self.fs, 6000.0, above=False), 10 * math.log10(1 / 1.01), delta=0.05)
+
+    def test_ceiling_runs_tell_a_clamp_from_a_soft_curve(self):
+        t = np.arange(self.fs) / self.fs
+        s = np.sin(2 * np.pi * 440 * t)
+        clamp = K.ceiling_runs(np.clip(2.0 * s, -0.8, 0.8))
+        self.assertEqual(clamp["runs"], 2 * 440)                 # one flat top per half wave
+        self.assertAlmostEqual(clamp["level_dbfs"], 20 * math.log10(0.8), delta=0.01)
+        self.assertEqual(K.ceiling_runs(0.8 * np.tanh(2.0 * s))["runs"], 0)
+        self.assertEqual(K.ceiling_runs(s)["runs"], 0)
+        self.assertEqual(K.ceiling_runs(np.zeros(1000))["runs"], 0)   # silence is not a clamp
+
+    def test_burst_probe_recovery_time(self):
+        # probe gain recovers as 1 - 0.5 exp(-t / 0.1 s): within 0.5 dB after 0.1 ln(0.5 / 0.0559) = 0.219 s
+        fs, f = self.fs, 1000.0
+        t = np.arange(int(1.5 * fs)) / fs
+        burst_end = 0.5
+        gain = np.where(t < burst_end, 1.0, 1.0 - 0.5 * np.exp(-(t - burst_end) / 0.1))
+        amp = np.where(t < burst_end, 0.9, 0.05)
+        got = K.burst_probe(amp * gain * np.sin(2 * np.pi * f * t), fs, f, burst_end)
+        self.assertAlmostEqual(got["recovery_s"], 0.219, delta=0.03)
+        self.assertLess(got["dip_db"], -4.0)
+        static = K.burst_probe(amp * np.sin(2 * np.pi * f * t), fs, f, burst_end)
+        self.assertGreater(static["dip_db"], -0.1)
+        self.assertEqual(static["recovery_s"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

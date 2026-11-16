@@ -9,6 +9,7 @@
     shipcheck.py changelog-section <repo> # print the CHANGELOG section for VERSION (release body)
     shipcheck.py known-issues <repo> [--write]   # README's Known issues from docs/status.md, Open exceptions (lines with a Friends: sentence)
     shipcheck.py registry <repo>          # ship.toml and CMakeLists.txt against the family registry (registry.py)
+    shipcheck.py gate <repo>              # docs/release-gate-<VERSION>.md: every box ticked, every tick with its evidence
     shipcheck.py selftest
 
 Checks (references/shipcheck.md):
@@ -34,6 +35,9 @@ Checks (references/shipcheck.md):
   registry    ship.toml name, slug, asset_name and repo and CMakeLists.txt's codes, bundle id and
               names equal the product's entry in registry/plugins.toml (registry.py; skipped with a
               note when no registry is reachable on this machine).
+  gate        (own command, Tier P and F releases) docs/release-gate-<VERSION>.md exists (written by
+              sound-design-bob's `validate_plugin.py checklist`), has no open box, and every ticked
+              box carries a non-empty evidence line. The release gate itself stays the only list.
   secrets     (own command) private keys, tokens, passwords in `git log -p --all` and .github/workflows.
 Exit 0 pass, 1 failure(s), 2 unusable inputs.
 """
@@ -594,6 +598,38 @@ def check_registry(repo):
 
 # ----------------------------------------------------------------------------- selftest
 
+def check_gate(repo):
+    """The release gate checklist for VERSION is complete: errors, or [] when it is."""
+    repo = Path(repo)
+    errs, v = check_version(repo)
+    if v is None:
+        return errs
+    p = repo / "docs" / ("release-gate-%s.md" % v)
+    if not p.is_file():
+        return ["docs/release-gate-%s.md is missing: python3 scripts/dsp-kit/validate_plugin.py checklist --tier <P|F>, "
+                "then do the gate and tick each box with its evidence" % v]
+    lines = p.read_text(encoding="utf-8").splitlines()
+    errs, boxes = [], 0
+    declared = next((int(l.split(":")[1]) for l in lines if re.match(r"^boxes: \d+$", l)), None)
+    for i, l in enumerate(lines):
+        m = re.match(r"^- \[( |x|X)\] (.*)$", l)
+        if not m:
+            continue
+        boxes += 1
+        text = m.group(2)[:70]
+        ev = lines[i + 1] if i + 1 < len(lines) else ""
+        em = re.match(r"^\s+evidence:(.*)$", ev)
+        if m.group(1) == " ":
+            errs.append("open: %s" % text)
+        elif not em or not em.group(1).strip():
+            errs.append("ticked without evidence: %s" % text)
+    if boxes == 0:
+        errs.append("%s has no boxes" % p.name)
+    if declared is not None and boxes != declared:
+        errs.append("%s has %d boxes but was generated with %d: boxes were removed or added by hand" % (p.name, boxes, declared))
+    return errs
+
+
 def selftest():
     here = Path(__file__).resolve().parent.parent.parent / "tests" / "fixtures" / "fakeplugin"
     import shutil
@@ -725,6 +761,18 @@ def selftest():
         expect("known-issues text", known_issues_text(repo).splitlines()[1].startswith("- ") and "(EX-002)" in known_issues_text(repo))
         sec = changelog_section(repo, "1.2.0")
         expect("changelog section extracted", sec is not None and "Added" in sec)
+        # the release gate checklist (fixture VERSION is 1.2.0)
+        g = repo / "docs" / "release-gate-1.2.0.md"
+        expect("gate: a missing checklist fails", any("is missing" in e for e in check_gate(repo)))
+        g.write_text("# Release gate 1.2.0 (Tier P)\n\nboxes: 2\n\n- [x] pluginval L10\n  evidence: build-validation/a/summary.json\n"
+                     "- [x] resize\n  evidence: Björn, 2026-11-20, both hosts\n")
+        expect("gate: all ticked with evidence passes", check_gate(repo) == [])
+        g.write_text(g.read_text().replace("- [x] resize", "- [ ] resize"))
+        expect("gate: an open box fails", any(e.startswith("open: resize") for e in check_gate(repo)))
+        g.write_text(g.read_text().replace("- [ ] resize", "- [x] resize").replace("Björn, 2026-11-20, both hosts", ""))
+        expect("gate: a tick without evidence fails", any("without evidence: resize" in e for e in check_gate(repo)))
+        g.write_text("# Release gate 1.2.0 (Tier P)\n\nboxes: 2\n\n- [x] pluginval L10\n  evidence: log\n")
+        expect("gate: a removed box fails", any("removed or added by hand" in e for e in check_gate(repo)))
     if fails:
         print("shipcheck selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1
@@ -775,6 +823,15 @@ def main(argv=None):
         if errs:
             return 1
         print("shipcheck registry OK")
+        return 0
+    if cmd == "gate":
+        errs = check_gate(repo)
+        for e in errs[:12]:
+            print("ERROR: " + e)
+        if errs:
+            print("shipcheck gate: %d problem(s); the release gate is not closed" % len(errs))
+            return 1
+        print("shipcheck gate OK")
         return 0
     if cmd == "changelog-section":
         errs, v = check_version(repo)

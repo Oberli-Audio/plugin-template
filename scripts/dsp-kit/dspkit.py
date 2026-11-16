@@ -26,6 +26,7 @@ __all__ = [
     "k_weighting_sos", "loudness_blocks", "integrated_lufs", "momentary_max_lufs",
     "short_term_lufs", "loudness_range_lu",
     "null_residual", "latency_samples", "harmonic_profile", "thd_db",
+    "imd_twotone_db", "rate_excess_db", "band_energy_ratio_db", "ceiling_runs", "burst_probe",
     "schroeder_t60", "spectral_centroid_hz", "click_score", "repeat_variation",
     "stats", "block_time_report", "render", "assert_echo",
 ]
@@ -238,6 +239,175 @@ def thd_db(x, fs, f0, n_harmonics=10):
     prof = harmonic_profile(x, fs, f0, n_harmonics)
     total = sum(10.0 ** (v / 10.0) for v in prof.values())
     return float(10.0 * math.log10(total)) if total > 0 else float("-inf")
+
+
+def _tone_level(x, fs, f):
+    """Amplitude-like level of the component at f in a steady signal (Blackman-Harris
+    window, energy over the main lobe); the same measure harmonic_profile uses."""
+    w = signal.windows.blackmanharris(len(x))
+    spec = np.abs(np.fft.rfft(x * w))
+    k = int(round(f * len(x) / fs))
+    lo, hi = max(k - 4, 0), min(k + 5, len(spec))
+    return float(np.sqrt(np.sum(spec[lo:hi] ** 2)))
+
+
+def imd_twotone_db(x, fs, f1, f2):
+    """Intermodulation products of a two-tone test, in dB relative to the mean level of
+    the two tones (use >= 0.5 s of steady signal, f1 < f2, products clear of each other).
+
+      d2       the difference tone f2 - f1            (even-order, asymmetric stages)
+      d3_low   2*f1 - f2                              (odd-order, symmetric stages)
+      d3_high  2*f2 - f1
+      imd      all three summed
+
+    A product outside (0, fs/2) is left out. The classic pairs: 19 + 20 kHz (products at
+    1, 18 and 21 kHz) for a mix processor, a bass note against a high note for a drive
+    stage that plays chords (playbook E.14)."""
+    x = as_2d(x)[:, 0]
+    ref = 0.5 * (_tone_level(x, fs, f1) + _tone_level(x, fs, f2))
+    out, total = {}, 0.0
+    for name, f in (("d2", f2 - f1), ("d3_low", 2 * f1 - f2), ("d3_high", 2 * f2 - f1)):
+        if 0 < f < fs / 2 and ref > 0:
+            lv = _tone_level(x, fs, f)
+            out[name] = float(db(lv / ref))
+            total += lv * lv
+    out["imd"] = float(db(math.sqrt(total) / ref)) if ref > 0 and total > 0 else float("-inf")
+    return out
+
+
+def rate_excess_db(lo, fs_lo, hi, fs_hi, fmax=20000.0, spread_bins=3, tolerance_db=0.0):
+    """The rate comparison (playbook appendix B.5) as one call: components below fmax
+    that the low-rate render has and the high-rate render of the same sound does not.
+
+    `lo` and `hi` are the same note, seed and parameter state rendered at fs_lo and at an
+    integer multiple fs_hi, cut to the same time window (the high-rate array is trimmed
+    to the matching length, so the bins line up without resampling). Returns
+
+      loudest_alias_hz           where the largest unmatched component sits
+      loudest_alias_db           its level relative to the low-rate render's own peak bin
+      loudest_alias_dbfs         its level as a sine in dBFS (peak bin: up to 0.8 dB low
+                                 for a component between two bins)
+      excess_db                  all unmatched energy relative to the low-rate signal energy
+
+    A bin counts as unmatched by the amount its power exceeds the largest high-rate bin
+    within +/-spread_bins. tolerance_db raises that high-rate cover first: two renders of the
+    same partial rarely agree to the last 0.01 dB (resampling filters, rate-dependent
+    smoothing), and with tolerance 0 that difference reads as an unmatched component at the
+    partial itself, about 28 dB below it per 0.007 dB of mismatch. 0.5 dB removes that and
+    costs nothing: an alias within 0.5 dB of a wanted partial at the same frequency is masked. A linear control render (the nonlinearity not engaged) tells
+    folding from rate-dependent randomness: compare the excess with and without it."""
+    ratio = fs_hi / float(fs_lo)
+    if abs(ratio - round(ratio)) > 1e-9 or ratio < 2:
+        raise ValueError("fs_hi must be an integer multiple (>= 2) of fs_lo")
+    ratio = int(round(ratio))
+    a = as_2d(lo)[:, 0]
+    b = as_2d(hi)[:, 0]
+    n = min(len(a), len(b) // ratio)
+    a, b = a[:n], b[:n * ratio]
+
+    def amp_spectrum(x):
+        w = signal.windows.blackmanharris(len(x))
+        return np.abs(np.fft.rfft(x * w)) * 2.0 / np.sum(w)     # a full-scale sine reads 1.0
+
+    sa, sb = amp_spectrum(a), amp_spectrum(b)
+    kmax = min(int(fmax * n / fs_lo), len(sa) - 1)
+    pa = sa[:kmax + 1] ** 2
+    pb = sb[:kmax + 1 + spread_bins] ** 2
+    cover = np.zeros(kmax + 1)
+    for s in range(-spread_bins, spread_bins + 1):              # dilate the high-rate spectrum
+        idx = np.clip(np.arange(kmax + 1) + s, 0, len(pb) - 1)
+        cover = np.maximum(cover, pb[idx])
+    excess = np.maximum(pa - cover * 10.0 ** (tolerance_db / 10.0), 0.0)
+    k = int(np.argmax(excess))
+    peak = float(np.max(pa))
+    return {
+        "loudest_alias_hz": float(k * fs_lo / n),
+        "loudest_alias_db": float(db(math.sqrt(excess[k]) / math.sqrt(peak))) if peak > 0 else float("-inf"),
+        "loudest_alias_dbfs": float(db(math.sqrt(excess[k]))),
+        "excess_db": float(10.0 * math.log10(np.sum(excess) / np.sum(pa))) if np.sum(excess) > 0 else float("-inf"),
+    }
+
+
+def band_energy_ratio_db(x, fs, f_hz, above=True):
+    """Energy above (or below) f_hz relative to the whole signal, in dB. The "fizz"
+    number of a drive stage: compare the drive on against the drive off, after the
+    speaker voicing (playbook E.14)."""
+    x = as_2d(x).mean(axis=1)
+    p = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f = np.fft.rfftfreq(len(x), 1.0 / fs)
+    part = np.sum(p[f >= f_hz]) if above else np.sum(p[f < f_hz])
+    total = np.sum(p)
+    return float(10.0 * math.log10(part / total)) if total > 0 and part > 0 else float("-inf")
+
+
+def ceiling_runs(x, min_run=4, flat_tol=1e-6, floor_dbfs=-40.0):
+    """Runs of consecutive equal samples at a high level: the fingerprint of a hard
+    limit (a clamp, a hard curve) at the point the signal was tapped.
+
+    A run is >= min_run samples that differ from their neighbour by less than flat_tol
+    (linear full scale) while above floor_dbfs. Returns {"runs", "longest", "level_dbfs"}
+    (level of the longest run). Tap the stage's own output: filters after a clamp round
+    the flat tops and hide it. A full-scale tone below about 30 Hz can read as a short
+    run at high sample rates; look at `longest` before calling it a clamp."""
+    x = as_2d(x)
+    runs, longest, level = 0, 0, float("-inf")
+    floor = undb(floor_dbfs)
+    for ch in range(x.shape[1]):
+        v = x[:, ch]
+        flat = (np.abs(np.diff(v)) < flat_tol) & (np.abs(v[1:]) > floor)
+        edges = np.diff(np.concatenate([[0], flat.astype(np.int8), [0]]))
+        starts, ends = np.where(edges == 1)[0], np.where(edges == -1)[0]
+        for s, e in zip(starts, ends):
+            length = e - s + 1                    # e - s flat differences span e - s + 1 samples
+            if length >= min_run:
+                runs += 1
+                if length > longest:
+                    longest, level = int(length), float(db(abs(v[s])))
+    return {"runs": int(runs), "longest": int(longest), "level_dbfs": level}
+
+
+def burst_probe(x, fs, f_probe, burst_end_s, window_s=0.05, hop_s=0.01, settle_db=0.5, harmonics=(2, 3)):
+    """The burst-then-probe test of a dynamic nonlinearity (bias shift, sag): the level
+    of a quiet probe tone, and of its harmonics, over time after a loud burst has ended.
+
+    `x` is the stage's output for: a loud burst, then a steady probe tone at f_probe from
+    burst_end_s to the end. Returns
+
+      t_s            window centres, seconds after burst_end_s
+      level_db       probe level per window, relative to its final level
+      h<n>_db        each harmonic per window, relative to the probe in that window
+      dip_db         the lowest probe level (how far the burst pushed the gain)
+      recovery_s     when the probe stays within settle_db of its final level
+
+    A static curve reads dip_db ~ 0 and recovery_s ~ 0: that is the defect."""
+    x = as_2d(x)[:, 0]
+    w = max(8, int(window_s * fs))
+    hop = max(1, int(hop_s * fs))
+    win = np.hanning(w)
+    start = int(burst_end_s * fs)
+    t = np.arange(w) / fs
+
+    def level(seg, f):
+        return 2.0 * abs(np.sum(seg * win * np.exp(-2j * np.pi * f * t))) / np.sum(win)
+
+    centres, probe, harm = [], [], {h: [] for h in harmonics if h * f_probe < fs / 2}
+    for s in range(start, len(x) - w + 1, hop):
+        seg = x[s:s + w]
+        p = level(seg, f_probe)
+        centres.append((s - start + w / 2.0) / fs)
+        probe.append(p)
+        for h in harm:
+            harm[h].append(float(db(level(seg, h * f_probe) / p)) if p > 0 else float("-inf"))
+    if not probe:
+        raise ValueError("no probe signal after burst_end_s")
+    final = float(np.mean(probe[-max(1, len(probe) // 10):]))
+    rel = [float(db(p / final)) if final > 0 else float("-inf") for p in probe]
+    outside = [i for i, r in enumerate(rel) if abs(r) > settle_db]
+    recovery = centres[outside[-1] + 1] if outside and outside[-1] + 1 < len(centres) else (0.0 if not outside else centres[-1])
+    out = {"t_s": centres, "level_db": rel, "dip_db": float(min(rel)), "recovery_s": float(recovery)}
+    for h, v in harm.items():
+        out["h%d_db" % h] = v
+    return out
 
 # ---------------------------------------------------------------- time and spectrum
 
